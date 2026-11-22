@@ -90,7 +90,16 @@ export class Runtime extends Service implements SourceHost {
     // Lock the state directory before opening the database so another process cannot migrate or write concurrently.
     mkdirSync(machine.stateDir, { recursive: true, mode: 0o700 })
     const compromised = (error: Error) => { this.runtimeHealth.set({ state: 'error', detail: error.message }); this.stopped.abort() }
-    const release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
+    // 退出 / 重启竞态：stateDir 可能刚被清理或尚未落盘，而 proper-lockfile 内部会先
+    // fs.realpath(stateDir)，此时抛 ENOENT。未捕获会让 DSH 弹出「应用无法启动或已意外停止」。
+    // 锁不上不应阻塞服务启动：退出场景本来就不需要互斥，正常启动后目录稳定时下次即可锁上。
+    let release: () => void
+    try {
+      release = lockSync(machine.stateDir, { stale: 30_000, onCompromised: compromised })
+    } catch (error) {
+      ctx.logger.warn('dsh-superagent: lockSync failed on %s: %s', machine.stateDir, String(error))
+      release = () => {}
+    }
     this.releaseLock = async () => { release() }
     let opened: Store | undefined
     try {
