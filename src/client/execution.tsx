@@ -105,7 +105,11 @@ export function ExecutionSettings() {
           <h2 className="dt-block-title">{t('term.environment')}<InfoTip text={t('environmentIntro')} /></h2>
           <Field label={t('executionDirectory')} hint={t('executionDirectoryHint')} note={value.directory ? undefined
             : t('executionDirectoryDefault', { root: environment.root })}>
-            <Input className="dt-mono" value={value.directory} placeholder={t('executionDirectoryEmpty')} spellCheck={false} pattern="/.*"
+            {/* The browser validates this natively: pattern="/.*" only accepted POSIX paths, so a
+                Windows drive path (F:/… or F:\…) was rejected with "match the requested format"
+                even though ExecutorConfigSchema accepts it. Allow both forms. */}
+            <Input className="dt-mono" value={value.directory} placeholder={t('executionDirectoryEmpty')} spellCheck={false}
+              pattern="(?:/.*|[A-Za-z]:[/\\].*)?" title={t('executionDirectoryPattern')}
               onChange={event => edit({ directory: event.target.value })} />
           </Field>
           <Field label={t('prepareCommand')} hint={t('prepareCommandHint')}>
