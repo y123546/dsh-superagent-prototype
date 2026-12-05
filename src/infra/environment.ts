@@ -139,7 +139,11 @@ export async function verifyEnvironment(deployment: Pick<Deployment, 'github' | 
   const { github, stateDir } = deployment
   // `-z` separates fields with NUL and never quotes paths.
   const helpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)]), process.env as Record<string, string>).catch(() => '')).split('\0')
-  if (helpers.join('\0') !== [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ''].join('\0')) throw new SetupError('gitTooOld')
+  // git normalizes `--show-origin` paths to forward slashes on Windows, while
+  // `join()` yields backslashes; comparing the raw strings can never match there
+  // and reports a misleading `gitTooOld`. Normalize both sides before comparing.
+  const normalize = (value: string): string => value.replaceAll('\\', '/')
+  if (helpers.map(normalize).join('\0') !== [`file:${workerGitConfig(stateDir)}`, credentialHelper(github.cli), ''].map(normalize).join('\0')) throw new SetupError('gitTooOld')
 }
 
 /**
