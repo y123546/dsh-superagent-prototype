@@ -150,14 +150,11 @@ export async function runAsWorker(subprocess: SubprocessRuntime, argv: string[],
 export async function verifyEnvironment(deployment: Pick<Deployment, 'github' | 'stateDir'>, subprocess: SubprocessRuntime, signal: AbortSignal): Promise<void> {
   const { github, stateDir } = deployment
   // `-z` separates fields with NUL and never quotes paths.
-  // Pass GIT_CONFIG_GLOBAL explicitly: the subprocess runtime strips credential-shaped
-  // variables and does not reliably forward the whole `process.env`, so git would fall back
-  // to the operator's global config (which may define the same key) and the check fails.
-  const helpers = (await runAsWorker(subprocess, ['git', 'config', '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)]), {
-    ...(process.env as Record<string, string>),
-    GIT_CONFIG_GLOBAL: workerGitConfig(stateDir),
-    GIT_CONFIG_NOSYSTEM: '1',
-  }).catch(() => '')).split('\0')
+  // Read the file with `--file` instead of relying on GIT_CONFIG_GLOBAL: the subprocess
+  // runtime strips credential-shaped variables and does not reliably forward `process.env`,
+  // so the variable never reached git, which fell back to the operator's global config and
+  // reported a misleading `gitTooOld`. A command-line argument cannot be stripped that way.
+  const helpers = (await runAsWorker(subprocess, ['git', 'config', '--file', workerGitConfig(stateDir), '-z', '--show-origin', '--get-all', 'credential.https://github.com.helper'], stateDir, AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(() => '')).split('\0')
   // git normalizes `--show-origin` paths to forward slashes on Windows, while
   // `join()` yields backslashes; comparing the raw strings can never match there
   // and reports a misleading `gitTooOld`. Normalize both sides before comparing.
