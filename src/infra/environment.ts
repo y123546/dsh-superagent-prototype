@@ -21,6 +21,32 @@ const LEGACY_WINDOWS_MARKERS = ['dsh-tag', 'dsh-go', 'dsh-freelancer'].map(name 
 export const WORKER_COMMANDS: readonly string[] = ['gh', 'git', 'lark-cli']
 export const workerBin = (stateDir: string): string => join(stateDir, 'worker-bin')
 export const workerGitConfig = (stateDir: string): string => join(stateDir, 'worker-gitconfig')
+/**
+ * Locate a directory that really holds a git executable on Windows.
+ *
+ * The deployment check runs `git` by bare name, so PATH must contain one. A machine may
+ * carry git only inside a bundled runtime the app process never inherits, or keep a PATH
+ * entry for a folder that has since moved; both leave the spawn failing with `ENOENT`,
+ * which the check reports as a misleading `gitTooOld`. Probe the usual locations instead
+ * of trusting the inherited PATH, and return `undefined` to leave PATH untouched.
+ */
+export function gitDirectory(): string | undefined {
+  if (process.platform !== 'win32') return undefined
+  const candidates = [
+    process.env.DSH_GIT_DIR,
+    join(process.env.DSH_HOME ?? '', 'tools', 'git', 'usr', 'bin'),
+    join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd'),
+    join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Git', 'cmd'),
+    join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Git', 'cmd'),
+  ]
+  for (const directory of candidates) {
+    if (!directory) continue
+    try {
+      if (statSync(join(directory, 'git.exe')).isFile()) return directory
+    } catch { /* absent: try the next candidate */ }
+  }
+  return undefined
+}
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const gitQuote = (value: string): string => `"${value.replace(/[\\"]/g, char => `\\${char}`)}"`
 export const credentialHelper = (cli: string): string => `!${shellQuote(cli)} auth git-credential`
@@ -129,7 +155,7 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
 
 /** Applies environment overrides and prepends worker shims to `process.env.PATH`, returning a restore callback. */
 export function applyEnvironment(variables: Record<string, string | undefined>, stateDir: string, path: string): () => void {
-  const values = { ...variables, PATH: [workerBin(stateDir), path].join(delimiter) }
+  const values = { ...variables, PATH: [workerBin(stateDir), gitDirectory(), path].filter((entry): entry is string => entry !== undefined).join(delimiter) }
   const previous = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]))
   const apply = (env: Record<string, string | undefined>): void => { for (const [name, value] of Object.entries(env)) { if (value === undefined) delete process.env[name]; else process.env[name] = value } }
   apply(values)
